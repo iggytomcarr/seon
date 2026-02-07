@@ -1,0 +1,34 @@
+# seon/.gitignore
+
+# Go
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+/build/bin/
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Wails generated
+frontend/wailsjs/go/
+!frontend/wailsjs/go/main/App.js
+!frontend/wailsjs/go/main/App.d.ts
+
+# Env
+.env
+.env.local
