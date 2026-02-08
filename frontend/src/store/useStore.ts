@@ -16,6 +16,12 @@ import {
   GetFeatureSlice,
   GetFullGraph,
   GetArchOverview,
+  CheckInspectorInstalled,
+  StartDevServer,
+  StopDevServer,
+  GetDevServerStatus,
+  DiagnoseInspector,
+  InstallInspectorScript,
 } from "../../wailsjs/go/main/App";
 import { EventsOn } from "../../wailsjs/runtime/runtime";
 import type { GraphNode, IndexStatus, ProjectTree, FileTreeEntry, ViewType, DetailTab } from "../types";
@@ -89,6 +95,19 @@ interface AppState {
   showPreview: boolean;
   previewUrl: string;
 
+  // Inspector detection
+  inspectorDetected: boolean;
+
+  // Dev server
+  devServerStatus: "stopped" | "starting" | "running" | "error";
+  devServerUrl: string | null;
+  devServerLogs: string[];
+
+  // Inspector diagnostic
+  showInspectorDiag: boolean;
+  inspectorDiag: { scriptInPublic: boolean; scriptTagFound: boolean; scriptTagFile: string } | null;
+  inspectorLastMessage: { filePath: string; matched: boolean } | null;
+
   // Raw graph data for visibility filtering
   _rawNodes: WailsNode[];
   _rawEdges: WailsEdge[];
@@ -123,6 +142,12 @@ interface AppState {
   setShowPreview: (v: boolean) => void;
   setPreviewUrl: (url: string) => void;
   inspectFile: (filePath: string) => Promise<void>;
+  checkInspector: () => Promise<void>;
+  startDevServer: () => Promise<void>;
+  stopDevServer: () => Promise<void>;
+  setShowInspectorDiag: (v: boolean) => void;
+  runInspectorDiag: () => Promise<void>;
+  installInspector: () => Promise<void>;
   initEvents: () => void;
 }
 
@@ -191,6 +216,13 @@ export const useStore = create<AppState>((set, get) => ({
   detailTab: "info",
   showPreview: false,
   previewUrl: "http://localhost:3000",
+  inspectorDetected: false,
+  devServerStatus: "stopped",
+  devServerUrl: null,
+  devServerLogs: [],
+  showInspectorDiag: false,
+  inspectorDiag: null,
+  inspectorLastMessage: null,
   _rawNodes: [],
   _rawEdges: [],
 
@@ -210,6 +242,7 @@ export const useStore = create<AppState>((set, get) => ({
     try {
       await IndexProject(root);
       await get().loadFileTree();
+      await get().checkInspector();
       // Load the default view after indexing
       get().setActiveView(get().activeView);
     } catch (err) {
@@ -629,8 +662,58 @@ export const useStore = create<AppState>((set, get) => ({
   setShowPreview: (v) => set({ showPreview: v }),
   setPreviewUrl: (url) => set({ previewUrl: url }),
 
+  checkInspector: async () => {
+    try {
+      const detected = await CheckInspectorInstalled();
+      set({ inspectorDetected: detected });
+    } catch (err) {
+      console.error("CheckInspectorInstalled failed:", err);
+    }
+  },
+
+  startDevServer: async () => {
+    try {
+      set({ devServerStatus: "starting", devServerLogs: [] });
+      await StartDevServer();
+    } catch (err) {
+      console.error("StartDevServer failed:", err);
+      set({ devServerStatus: "error" });
+    }
+  },
+
+  stopDevServer: async () => {
+    try {
+      await StopDevServer();
+      set({ devServerStatus: "stopped", devServerUrl: null });
+    } catch (err) {
+      console.error("StopDevServer failed:", err);
+    }
+  },
+
+  setShowInspectorDiag: (v) => set({ showInspectorDiag: v }),
+
+  runInspectorDiag: async () => {
+    try {
+      const diag = await DiagnoseInspector();
+      set({ inspectorDiag: diag as { scriptInPublic: boolean; scriptTagFound: boolean; scriptTagFile: string } });
+    } catch (err) {
+      console.error("DiagnoseInspector failed:", err);
+    }
+  },
+
+  installInspector: async () => {
+    try {
+      await InstallInspectorScript();
+      // Re-run diagnostics and inspector check after install
+      await get().runInspectorDiag();
+      await get().checkInspector();
+    } catch (err) {
+      console.error("InstallInspectorScript failed:", err);
+    }
+  },
+
   inspectFile: async (filePath) => {
-    const { projectRoot } = get();
+    const { projectRoot, _rawNodes } = get();
     // Normalize: strip absolute project root prefix if present
     let normalized = filePath.replace(/\\/g, "/");
     if (projectRoot) {
@@ -641,6 +724,10 @@ export const useStore = create<AppState>((set, get) => ({
     }
     // Strip leading ./ if present
     normalized = normalized.replace(/^\.\//, "");
+
+    // Track whether this path matches a known node
+    const matched = _rawNodes.some((n) => n.id === normalized || n.filePath === normalized);
+    set({ inspectorLastMessage: { filePath: normalized, matched } });
 
     // Select the node and switch to feature view
     await get().selectNode(normalized);
@@ -682,6 +769,7 @@ export const useStore = create<AppState>((set, get) => ({
     });
     EventsOn("graph:updated", () => {
       get().loadFileTree();
+      get().checkInspector();
       const view = get().activeView;
       if (view === "dependencies") {
         get().loadFullGraph();
@@ -691,12 +779,27 @@ export const useStore = create<AppState>((set, get) => ({
     });
     EventsOn("graph:rebuilt", () => {
       get().loadFileTree();
+      get().checkInspector();
       const view = get().activeView;
       if (view === "dependencies") {
         get().loadFullGraph();
       } else {
         get().setActiveView(view);
       }
+    });
+    EventsOn("devserver:status", (data: { status: string; url?: string }) => {
+      const status = data.status as "stopped" | "starting" | "running" | "error";
+      set({ devServerStatus: status });
+      if (data.url) {
+        set({ devServerUrl: data.url });
+        // Auto-set preview URL when server becomes ready
+        if (status === "running" && get().showPreview) {
+          set({ previewUrl: data.url });
+        }
+      }
+    });
+    EventsOn("devserver:log", (line: string) => {
+      set({ devServerLogs: [...get().devServerLogs, line].slice(-200) });
     });
   },
 }));

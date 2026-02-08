@@ -12,6 +12,9 @@ import (
 //go:embed all:frontend/dist
 var assets embed.FS
 
+//go:embed inspector/seon-inspector.js
+var inspectorScript []byte
+
 func main() {
 	app := NewApp()
 

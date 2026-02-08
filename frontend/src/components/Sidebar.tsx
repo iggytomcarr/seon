@@ -1,6 +1,7 @@
 // seon/frontend/src/components/Sidebar.tsx
 import { useState, useCallback } from "react";
 import { useStore } from "../store/useStore";
+import { FileExplorer } from "./FileExplorer";
 
 export function Sidebar() {
   const selectProject = useStore((s) => s.selectProject);
@@ -34,13 +35,17 @@ export function Sidebar() {
     [selectNode, expandNode]
   );
 
+  const activeView = useStore((s) => s.activeView);
+
   const handleFilterChange = useCallback(
     (type: "routes" | "files", checked: boolean) => {
       if (type === "routes") setShowRoutes(checked);
       else setShowFiles(checked);
-      setTimeout(() => loadRouteGraph(), 0);
+      if (activeView === "routes") {
+        setTimeout(() => loadRouteGraph(), 0);
+      }
     },
-    [setShowRoutes, setShowFiles, loadRouteGraph]
+    [setShowRoutes, setShowFiles, loadRouteGraph, activeView]
   );
 
   return (
@@ -68,6 +73,14 @@ export function Sidebar() {
           </div>
         )}
       </div>
+
+      {/* Explorer */}
+      {projectRoot && (
+        <div className="sidebar__section">
+          <div className="sidebar__section-title">Explorer</div>
+          <FileExplorer />
+        </div>
+      )}
 
       {/* Search */}
       <div className="sidebar__section">

@@ -5,6 +5,7 @@ import { GraphCanvas } from "./GraphCanvas";
 import { DetailsPanel } from "./DetailsPanel";
 import { IndexingModal } from "./IndexingModal";
 import { BrowserPreview } from "./BrowserPreview";
+import { InspectorDiagnostic } from "./InspectorDiagnostic";
 import { useStore } from "../store/useStore";
 
 export function AppShell() {
@@ -20,6 +21,7 @@ export function AppShell() {
         <DetailsPanel />
       </div>
       <IndexingModal />
+      <InspectorDiagnostic />
     </div>
   );
 }

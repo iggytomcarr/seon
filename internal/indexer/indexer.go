@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	"seon/internal/categorize"
 	"seon/internal/graph"
 	"seon/internal/nextdetect"
 	"seon/internal/resolve"
@@ -94,6 +95,7 @@ func (idx *Indexer) Index() error {
 			FilePath: route.FilePath,
 			Label:    route.RoutePath,
 			Route:    route.RoutePath,
+			Category: categorize.Categorize(route.FilePath, "route"),
 		})
 	}
 
@@ -132,6 +134,7 @@ func (idx *Indexer) ReindexFile(relPath string) {
 				FilePath: route.FilePath,
 				Label:    route.RoutePath,
 				Route:    route.RoutePath,
+				Category: categorize.Categorize(route.FilePath, "route"),
 			})
 		}
 	}
@@ -178,6 +181,7 @@ func (idx *Indexer) addFileNode(relPath string) {
 		Type:     "file",
 		FilePath: relPath,
 		Label:    filepath.Base(relPath),
+		Category: categorize.Categorize(relPath, "file"),
 	})
 }
 

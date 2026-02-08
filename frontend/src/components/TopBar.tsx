@@ -18,6 +18,8 @@ export function TopBar() {
   const setActiveView = useStore((s) => s.setActiveView);
   const showPreview = useStore((s) => s.showPreview);
   const setShowPreview = useStore((s) => s.setShowPreview);
+  const inspectorDetected = useStore((s) => s.inspectorDetected);
+  const setShowInspectorDiag = useStore((s) => s.setShowInspectorDiag);
 
   const isIndexing = indexStatus.state === "indexing";
   const progressPct = Math.round(indexStatus.progress * 100);
@@ -42,14 +44,34 @@ export function TopBar() {
       )}
 
       {projectRoot && (
-        <button
-          className={`top-bar__btn top-bar__btn--preview${showPreview ? " top-bar__btn--active" : ""}`}
-          onClick={() => setShowPreview(!showPreview)}
-          title={showPreview ? "Hide browser preview" : "Show browser preview"}
-          data-testid="preview-toggle-btn"
-        >
-          {showPreview ? "Hide Preview" : "Preview"}
-        </button>
+        <div className="top-bar__preview-group">
+          <button
+            className={`top-bar__btn top-bar__btn--preview${showPreview ? " top-bar__btn--active" : ""}`}
+            onClick={() => setShowPreview(!showPreview)}
+            title={showPreview ? "Hide browser preview" : "Show browser preview"}
+            data-testid="preview-toggle-btn"
+          >
+            {showPreview ? "Hide Preview" : "Preview"}
+          </button>
+          {showPreview && inspectorDetected && (
+            <button
+              className="top-bar__inspector-badge"
+              onClick={() => setShowInspectorDiag(true)}
+              data-testid="inspector-ready-badge"
+            >
+              Inspector Ready
+            </button>
+          )}
+          {showPreview && !inspectorDetected && (
+            <button
+              className="top-bar__inspector-hint"
+              onClick={() => setShowInspectorDiag(true)}
+              data-testid="inspector-hint"
+            >
+              Add seon-inspector.js to public/
+            </button>
+          )}
+        </div>
       )}
 
       <span className="top-bar__status" data-testid="index-status">

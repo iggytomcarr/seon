@@ -2,6 +2,7 @@
 package graph
 
 import (
+	"sort"
 	"strings"
 	"sync"
 )
@@ -13,6 +14,7 @@ type Node struct {
 	FilePath   string   `json:"filePath"`
 	Label      string   `json:"label"`
 	Route      string   `json:"route,omitempty"`
+	Category   string   `json:"category"`
 	Imports    []string `json:"imports"`
 	Dependents []string `json:"dependents"`
 }
@@ -29,6 +31,38 @@ type Edge struct {
 type Subgraph struct {
 	Nodes []Node `json:"nodes"`
 	Edges []Edge `json:"edges"`
+}
+
+// ArchNode represents a service or component in the architecture overview.
+type ArchNode struct {
+	ID     string `json:"id"`
+	Label  string `json:"label"`
+	Kind   string `json:"kind"`
+	Group  string `json:"group"`
+	Icon   string `json:"icon"`
+	Detail string `json:"detail"`
+}
+
+// ArchEdge represents a connection between architecture nodes.
+type ArchEdge struct {
+	ID     string `json:"id"`
+	Source string `json:"source"`
+	Target string `json:"target"`
+	Label  string `json:"label"`
+}
+
+// ArchGroup represents a grouping of architecture nodes.
+type ArchGroup struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	Color string `json:"color"`
+}
+
+// ArchOverview is the high-level architecture diagram data.
+type ArchOverview struct {
+	Groups []ArchGroup `json:"groups"`
+	Nodes  []ArchNode  `json:"nodes"`
+	Edges  []ArchEdge  `json:"edges"`
 }
 
 // Graph is a thread-safe directed graph of file and route nodes.
@@ -301,6 +335,368 @@ func (g *Graph) GetRouteNodes() []Node {
 	return routes
 }
 
+// FileTreeEntry represents a file or directory in the project tree.
+type FileTreeEntry struct {
+	Name     string          `json:"name"`
+	Path     string          `json:"path"`
+	IsDir    bool            `json:"isDir"`
+	Children []FileTreeEntry `json:"children"`
+	NodeType string          `json:"nodeType,omitempty"`
+	Category string          `json:"category,omitempty"`
+}
+
+// GetFileTree builds a directory tree from all indexed nodes.
+func (g *Graph) GetFileTree() []FileTreeEntry {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+
+	// Intermediate structure for building the tree
+	type dirEntry struct {
+		children map[string]*dirEntry
+		files    []FileTreeEntry
+		isDir    bool
+	}
+
+	root := &dirEntry{children: make(map[string]*dirEntry), isDir: true}
+
+	for _, node := range g.nodes {
+		parts := strings.Split(node.FilePath, "/")
+		cur := root
+		for i, part := range parts {
+			if i == len(parts)-1 {
+				// Leaf file
+				cur.files = append(cur.files, FileTreeEntry{
+					Name:     part,
+					Path:     node.FilePath,
+					IsDir:    false,
+					Children: nil,
+					NodeType: node.Type,
+					Category: node.Category,
+				})
+			} else {
+				// Directory segment
+				if cur.children[part] == nil {
+					cur.children[part] = &dirEntry{children: make(map[string]*dirEntry), isDir: true}
+				}
+				cur = cur.children[part]
+			}
+		}
+	}
+
+	// Recursively convert to FileTreeEntry slice
+	var build func(d *dirEntry, prefix string) []FileTreeEntry
+	build = func(d *dirEntry, prefix string) []FileTreeEntry {
+		var entries []FileTreeEntry
+
+		// Collect directories
+		dirNames := make([]string, 0, len(d.children))
+		for name := range d.children {
+			dirNames = append(dirNames, name)
+		}
+		sort.Strings(dirNames)
+
+		for _, name := range dirNames {
+			child := d.children[name]
+			path := name
+			if prefix != "" {
+				path = prefix + "/" + name
+			}
+			entries = append(entries, FileTreeEntry{
+				Name:     name,
+				Path:     path,
+				IsDir:    true,
+				Children: build(child, path),
+			})
+		}
+
+		// Collect files, sorted alphabetically
+		sort.Slice(d.files, func(i, j int) bool {
+			return d.files[i].Name < d.files[j].Name
+		})
+		entries = append(entries, d.files...)
+
+		return entries
+	}
+
+	return build(root, "")
+}
+
+// CategoryInfo holds a category name with its node count and IDs.
+type CategoryInfo struct {
+	Name    string   `json:"name"`
+	Count   int      `json:"count"`
+	NodeIDs []string `json:"nodeIDs"`
+}
+
+// ProjectTree is a high-level overview of the indexed project.
+type ProjectTree struct {
+	ProjectName string         `json:"projectName"`
+	Categories  []CategoryInfo `json:"categories"`
+	TotalNodes  int            `json:"totalNodes"`
+	TotalEdges  int            `json:"totalEdges"`
+}
+
+// GetProjectTree returns a tree overview grouped by category.
+func (g *Graph) GetProjectTree(projectName string) ProjectTree {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+
+	cats := make(map[string][]string)
+	for _, node := range g.nodes {
+		cat := node.Category
+		if cat == "" {
+			cat = "other"
+		}
+		cats[cat] = append(cats[cat], node.ID)
+	}
+
+	var categories []CategoryInfo
+	for name, ids := range cats {
+		categories = append(categories, CategoryInfo{
+			Name:    name,
+			Count:   len(ids),
+			NodeIDs: ids,
+		})
+	}
+
+	return ProjectTree{
+		ProjectName: projectName,
+		Categories:  categories,
+		TotalNodes:  len(g.nodes),
+		TotalEdges:  len(g.edges),
+	}
+}
+
+// GetCategoryNodes returns a subgraph of all nodes in the given category
+// plus edges between them.
+func (g *Graph) GetCategoryNodes(category string) Subgraph {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+
+	nodeIDs := make(map[string]bool)
+	for _, node := range g.nodes {
+		cat := node.Category
+		if cat == "" {
+			cat = "other"
+		}
+		if cat == category {
+			nodeIDs[node.ID] = true
+		}
+	}
+
+	var nodes []Node
+	for id := range nodeIDs {
+		if node, ok := g.nodes[id]; ok {
+			nodes = append(nodes, g.enrichNode(node))
+		}
+	}
+
+	var edges []Edge
+	for _, edge := range g.edges {
+		if nodeIDs[edge.Source] && nodeIDs[edge.Target] {
+			edges = append(edges, *edge)
+		}
+	}
+
+	if nodes == nil {
+		nodes = []Node{}
+	}
+	if edges == nil {
+		edges = []Edge{}
+	}
+
+	return Subgraph{Nodes: nodes, Edges: edges}
+}
+
+// GetImpactGraph performs a reverse-only BFS from nodeID, following only inEdges
+// (files that depend on the target). Returns a Subgraph of impacted nodes.
+func (g *Graph) GetImpactGraph(nodeID string, depth int) Subgraph {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+
+	visited := make(map[string]bool)
+	edgesIncluded := make(map[string]bool)
+
+	type item struct {
+		id string
+		d  int
+	}
+	queue := []item{{nodeID, 0}}
+	visited[nodeID] = true
+
+	for len(queue) > 0 {
+		curr := queue[0]
+		queue = queue[1:]
+		if curr.d >= depth {
+			continue
+		}
+		// Reverse only: follow inEdges (files that import curr)
+		for edgeID := range g.inEdges[curr.id] {
+			edge := g.edges[edgeID]
+			if edge == nil {
+				continue
+			}
+			edgesIncluded[edgeID] = true
+			if !visited[edge.Source] {
+				visited[edge.Source] = true
+				queue = append(queue, item{edge.Source, curr.d + 1})
+			}
+		}
+	}
+
+	result := Subgraph{
+		Nodes: make([]Node, 0, len(visited)),
+		Edges: make([]Edge, 0, len(edgesIncluded)),
+	}
+	for id := range visited {
+		if node, ok := g.nodes[id]; ok {
+			result.Nodes = append(result.Nodes, g.enrichNode(node))
+		}
+	}
+	for id := range edgesIncluded {
+		if edge, ok := g.edges[id]; ok {
+			result.Edges = append(result.Edges, *edge)
+		}
+	}
+	return result
+}
+
+// GetFeatureSlice collects files forming a "feature" around the given node:
+// 1. All files in the same category as the target
+// 2. Files sharing direct imports with the target (co-dependencies)
+// 3. Route entry points that transitively import any file in the set
+func (g *Graph) GetFeatureSlice(nodeID string) Subgraph {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+
+	targetNode, ok := g.nodes[nodeID]
+	if !ok {
+		return Subgraph{Nodes: []Node{}, Edges: []Edge{}}
+	}
+
+	featureSet := make(map[string]bool)
+	featureSet[nodeID] = true
+
+	// 1. Category peers: all nodes with same category
+	targetCat := targetNode.Category
+	if targetCat == "" {
+		targetCat = "other"
+	}
+	for _, node := range g.nodes {
+		cat := node.Category
+		if cat == "" {
+			cat = "other"
+		}
+		if cat == targetCat {
+			featureSet[node.ID] = true
+		}
+	}
+
+	// 2. Co-dependencies: files that share direct imports with the target
+	// Get what the target imports (outEdges)
+	targetImports := make(map[string]bool)
+	for edgeID := range g.outEdges[nodeID] {
+		if edge, ok := g.edges[edgeID]; ok {
+			targetImports[edge.Target] = true
+		}
+	}
+	// Find other nodes that also import the same targets
+	for candidateID, node := range g.nodes {
+		if featureSet[candidateID] {
+			continue
+		}
+		_ = node
+		for edgeID := range g.outEdges[candidateID] {
+			if edge, ok := g.edges[edgeID]; ok {
+				if targetImports[edge.Target] {
+					featureSet[candidateID] = true
+					break
+				}
+			}
+		}
+	}
+
+	// 3. Route entry points that transitively reach any file in the feature set
+	for _, node := range g.nodes {
+		if node.Type != "route" || featureSet[node.ID] {
+			continue
+		}
+		if g.routeReaches(node.ID, featureSet) {
+			featureSet[node.ID] = true
+		}
+	}
+
+	// Collect intra-set edges
+	var nodes []Node
+	for id := range featureSet {
+		if node, ok := g.nodes[id]; ok {
+			nodes = append(nodes, g.enrichNode(node))
+		}
+	}
+
+	var edges []Edge
+	for _, edge := range g.edges {
+		if featureSet[edge.Source] && featureSet[edge.Target] {
+			edges = append(edges, *edge)
+		}
+	}
+
+	if nodes == nil {
+		nodes = []Node{}
+	}
+	if edges == nil {
+		edges = []Edge{}
+	}
+
+	return Subgraph{Nodes: nodes, Edges: edges}
+}
+
+// routeReaches performs BFS from startID following outEdges to check if it
+// reaches any node in the targetSet.
+func (g *Graph) routeReaches(startID string, targetSet map[string]bool) bool {
+	visited := make(map[string]bool)
+	queue := []string{startID}
+	visited[startID] = true
+
+	for len(queue) > 0 {
+		curr := queue[0]
+		queue = queue[1:]
+
+		for edgeID := range g.outEdges[curr] {
+			edge := g.edges[edgeID]
+			if edge == nil {
+				continue
+			}
+			if targetSet[edge.Target] {
+				return true
+			}
+			if !visited[edge.Target] {
+				visited[edge.Target] = true
+				queue = append(queue, edge.Target)
+			}
+		}
+	}
+	return false
+}
+
+// GetFullGraph returns every node (enriched) and every edge in the graph.
+func (g *Graph) GetFullGraph() Subgraph {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+
+	nodes := make([]Node, 0, len(g.nodes))
+	for _, node := range g.nodes {
+		nodes = append(nodes, g.enrichNode(node))
+	}
+
+	edges := make([]Edge, 0, len(g.edges))
+	for _, edge := range g.edges {
+		edges = append(edges, *edge)
+	}
+
+	return Subgraph{Nodes: nodes, Edges: edges}
+}
+
 // Clear removes all nodes and edges.
 func (g *Graph) Clear() {
 	g.mu.Lock()
@@ -323,4 +719,19 @@ func (g *Graph) EdgeCount() int {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
 	return len(g.edges)
+}
+
+// GetCategoryCounts returns a map of category name to node count.
+func (g *Graph) GetCategoryCounts() map[string]int {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	counts := make(map[string]int)
+	for _, node := range g.nodes {
+		cat := node.Category
+		if cat == "" {
+			cat = "other"
+		}
+		counts[cat]++
+	}
+	return counts
 }

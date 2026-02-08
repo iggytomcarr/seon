@@ -19,6 +19,8 @@
   --radius: 6px;
   --font-mono: "JetBrains Mono", "Fira Code", "Cascadia Code", monospace;
   --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+  --folder-bg: rgba(22, 27, 34, 0.6);
+  --folder-header-bg: #1c2128;
 }
 
 * {
